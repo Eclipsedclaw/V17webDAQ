@@ -7,13 +7,13 @@ A web page for multi-board data taking with CAEN **V1725** and **V1730** digitiz
 ## Install and update (on the DAQ computer)
 
 ```bash
-git clone git@github.com:Eclipsedclaw/V17webDAQ.git && cd V17webDAQ
-./setup.sh                                          # once, as yourself: packages and Python environment
+git clone https://github.com/Eclipsedclaw/V17webDAQ.git && cd V17webDAQ
+./setup.sh                                          # first, as yourself (no sudo): packages and Python environment
 sudo ./build.sh --service-user ACCOUNT --admin NAME # the first build: /opt/V17webDAQ + the service v17webdaq
-git pull && sudo ./build.sh                         # every update (a run that is going goes on)
+git pull && ./setup.sh && sudo ./build.sh           # every update (a run that is going goes on)
 ```
 
-The CAEN libraries (CAENVMELib, CAENComm, CAENDigitizer) and the V1718's USB driver come from CAEN's site; without them only the simulator runs. Accounts: `sudo -u ACCOUNT v17webdaq user add NAME --role operator`. Everything else (requirements, the service, versions and git): [INSTALL.md](INSTALL.md).
+The CAEN libraries (CAENVMELib, CAENComm, CAENDigitizer) and the V1718's USB driver come from CAEN's site; without them only the simulator runs. Accounts: `sudo -u ACCOUNT v17webdaq user add NAME --role operator`. **A new computer step by step** (the packages, the CAEN software and the V1718's driver, the boards, the service, the first run, and what each error message means): [INSTALL.md](INSTALL.md).
 
 ## Open the page
 

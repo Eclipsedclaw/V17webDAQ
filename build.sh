@@ -97,9 +97,15 @@ port="${port:-8780}"
 case "$port" in ''|*[!0-9]*) fail "--port needs a number, not '$port'" ;; esac
 if [ -n "$admin" ] && [ "$systemd" != 1 ]; then fail "--admin goes with the service (it makes the account in the service account's files)"; fi
 [ -f "$src/requirements.lock" ] || fail "requirements.lock is missing in $src"
-ls "$src"/wheels/*.whl >/dev/null 2>&1 || fail "no packages in $src/wheels: run ./setup.sh first (as your normal user)"
+ls "$src"/wheels/*.whl >/dev/null 2>&1 || fail "no packages in $src/wheels (a new clone has none): run ./setup.sh first, as your normal user without sudo, then this again"
 [ -d "$src/src/v17webdaq/web" ] || fail "the code is missing: $src/src/v17webdaq/web"
 [ -x "$python" ] || fail "no Python at $python (set PYTHON=...)"
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+    fail "V17webDAQ needs Python 3.11 or newer, not $("$python" -V 2>&1) ($python): build with a newer one, e.g. sudo PYTHON=/usr/bin/python3.11 ./build.sh"
+# setup.sh downloads the packages for the Python it ran with; numpy's files (compiled) name that version: cp311, ...
+pytag="$("$python" -c 'import sys; print("cp%d%d" % sys.version_info[:2])')"
+ls "$src"/wheels/numpy-*-"$pytag"-*.whl >/dev/null 2>&1 ||
+    fail "wheels/ has no packages for $("$python" -V 2>&1) ($python), the Python of this build: run  PYTHON=$python ./setup.sh  first, as your normal user (it adds them); or build with the Python setup.sh used: sudo PYTHON=/path/to/python3 ./build.sh"
 
 # the git version of this folder, read only: as root, git may read this folder of another user
 # (safe.directory) but must not write into it (no index refresh: --no-optional-locks)

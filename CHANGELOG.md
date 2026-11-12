@@ -4,6 +4,11 @@ What changed in each version of V17webDAQ. Write the notes of the next version u
 
 ## Unreleased
 
+## v0.0.1 (2026-11-12)
+
+- Installation guide: INSTALL.md takes a new DAQ computer step by step through the computer's packages, the CAEN libraries, the V1718's USB driver (DKMS, its udev rule, Secure Boot), the boards (firmware, PLL file, SW2), the code, `setup.sh` before `build.sh`, the service account, the page through ssh, the first run with the boards, updates, removal, and what each error message means.
+- `build.sh` checks the Python it builds with before it changes anything: 3.11 or newer, and the packages in `wheels/` made for that version. Before, a `setup.sh` run with another Python (e.g. in a conda environment) made the build stop halfway with pip's *no matching distribution*. In a new clone without `wheels/` it says what to do.
+
 ## v0.0.0 (2026-11-12)
 
 - The first version: a web DAQ for CAEN V1725 and V1730 digitizers (V, VX, DT and N forms) with the waveform recording firmware on a V1718 VME–USB bridge (also PCI optical links, A4818, V4718), made from the code of Vx27webDAQ v0.1.34 (the web server, the page, accounts, sequences, files and ROOT), with a new DAQ core for these boards.
