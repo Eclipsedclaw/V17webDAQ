@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "v17webdaq"
+dynamic = ["version"]           # from src/v17webdaq/__init__.py (see version.sh)
+description = "V17webDAQ: a web page for multi-board data taking with CAEN V1725 / V1730 digitizers (waveform recording firmware, as WaveDump) on a V1718 VME bridge: configuration, synchronized runs, live waveforms, ROOT and WaveDump files, accounts"
+readme = "README.md"
+requires-python = ">=3.11"
+# the tested versions are pinned in requirements.lock (setup.sh and build.sh use that file)
+dependencies = ["numpy>=2.0", "uproot>=5.4", "awkward>=2.0", "aiohttp>=3.9"]
+
+[project.scripts]
+v17webdaq = "v17webdaq.web.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "v17webdaq.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

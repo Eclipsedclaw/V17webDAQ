@@ -1,0 +1,40 @@
+# Only the code, the scripts and their documents belong in git; no data, ever (tests/test_core.py checks it).
+
+# made by setup.sh
+/V17_ENV/
+/wheels/
+
+# made by the tests
+/.test_tmp/
+
+# Python bytecode caches, anywhere
+__pycache__/
+*.py[cod]
+
+# data, wherever they land (a data or save folder set inside this folder, copies, conversions)
+*.raw
+*.root
+*.root.part
+*.evt
+*.wbin
+*.dat
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.log
+*.csv
+*.set
+*.done
+/data/
+/runs/
+V17webDAQ_data/
+# WaveDump's output files of a board (RUN_BOARD_wavedump/, .part while they are made)
+*_wavedump/
+*_wavedump.part/
+# run records and configurations saved here by hand (the page saves .json files)
+run.json
+status.json
+daq.pid
+daq.exit
+/*.json
