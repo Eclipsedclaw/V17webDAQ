@@ -52,7 +52,7 @@ The **sync check** (Progress tab) needs one trigger for all boards. It pairs the
 
 **The lab's setup** is the starting configuration (and **New**): the three V1725B on one V1718 (USB link 0): **b426** at `0x04260000` (slot 3; its ch13 is dead), **b488** at `0x32100000` (slot 5) and **b421** at `0x32120000` (slot 7), as in the lab's runbook (`SJTU_TOFmeter/DAQ_CAEN/README.md`). Every board records 200 samples (800 ns), 80 % after the trigger, BASELINE_LEVEL 50 % and TRIGGER_THRESHOLD 100 on every channel, triggered by 10 Hz of software triggers each: a pedestal run. Not more than 4 V1725B in the VME8002 crate (overcurrent).
 
-**The first run with real boards:** each board's base address (its rotary switches + `0000`) and the V1718's link number; the firmware (runbook step 3) and the PLL file (step 4, then a power cycle) for the clock setting you choose; **Check boards** (every row green, *waveform recording*, *PLL locked*); a short pedestal run; then the trigger and start setup you need. Read *What this board gets* and the DAQ output if a board refuses something.
+**The first run with real boards:** each board's base address (its rotary switches + `0000`) and the V1718's link number; the firmware (runbook step 3) and the PLL file (step 4, then a power cycle) for the clock setting you choose; **Check boards** (every row green, *waveform recording*, *PLL locked*); a short pedestal run; then the trigger and start setup you need. Read *What this board gets* and the DAQ output if a board refuses something. A board that does not open (*DEVICE_NOT_FOUND*, *CommError*): the DAQ output says why, and `v1718_access.sh --check` checks the driver, the V1718's device and who may open it.
 
 ## On the real boards
 

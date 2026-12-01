@@ -17,6 +17,7 @@ import time
 
 from v17webdaq.core import config as C
 from v17webdaq.core import models
+from v17webdaq.core import system
 
 REG_ACQ_STATUS = 0x8104
 REG_FAILURE = 0x8178
@@ -202,7 +203,9 @@ class RealBoard:
         try:
             self.dev = caendgtz.Digitizer(lib, C.CONNECTION[b.link], arg, b.node, b.vme_base)
         except caendgtz.CaenError as err:
-            raise BoardError(f"cannot open the board at {self.where}: {err}") from None
+            # CAEN calls a V1718 this account may not open, or one that is not there, the same: say which it is
+            why = system.v1718_problem(b.link_num) if b.link == "USB" else ""
+            raise BoardError(f"cannot open the board at {self.where}: {err}" + (f"; {why}" if why else "")) from None
         self._info = None
 
     def _do(self, what: str, fn, *args):

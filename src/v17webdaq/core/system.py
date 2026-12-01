@@ -1,9 +1,17 @@
-"""Small facts about the computer: memory, a DAQ program already running, free disk space, writable folders."""
+"""Small facts about the computer: memory, a DAQ program already running, free disk space, writable folders, and why
+the V1718's USB device cannot be opened."""
 
 from __future__ import annotations
 
+import grp
 import os
+import pwd
 import shutil
+import stat
+from pathlib import Path
+
+# v1718_access.sh beside run_web.sh, in the source folder and in every build (src/v17webdaq/core/system.py)
+ACCESS_SCRIPT = Path(__file__).resolve().parents[3] / "v1718_access.sh"
 
 
 def memory() -> dict[str, float]:
@@ -65,3 +73,49 @@ def folder_writable(path: str) -> bool:
             return False
         path = parent
     return os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)
+
+
+def _name(lookup, number: int) -> str:
+    try:
+        return lookup(number)[0]
+    except KeyError:
+        return str(number)
+
+
+def v1718_problem(link_num: int, dev: str = "/dev", sysfs: str = "/sys") -> str:
+    """Why this program cannot open the CAEN USB device of USB link N (/dev/usb/v1718_N: a V1718, a V3718 or a desktop
+    digitizer's own USB), or "" when it can. CAEN's libraries call all of these DEVICE_NOT_FOUND or CommError."""
+    name = f"v1718_{int(link_num)}"
+    path = os.path.join(dev, "usb", name)
+    check = f"{ACCESS_SCRIPT} --check" if ACCESS_SCRIPT.is_file() else "v1718_access.sh --check"
+    if not os.path.isdir(os.path.join(sysfs, "module", "CAENUSBdrvB")):
+        return ("the CAEN USB driver CAENUSBdrvB is not loaded: sudo modprobe CAENUSBdrvB (after a kernel update the "
+                f"driver may be missing for the new kernel; {check} tells)")
+    if not os.path.exists(path):
+        try:
+            there = sorted(n for n in os.listdir(os.path.join(sysfs, "class", "usbmisc")) if n.startswith("v1718_"))
+        except OSError:
+            there = []
+        if name in there:
+            return (f"the device is there, but not {path}, the path CAEN's libraries open (a udev rule makes it): "
+                    f"sudo {ACCESS_SCRIPT if ACCESS_SCRIPT.is_file() else 'v1718_access.sh'}")
+        if there:
+            return f"there is no {path}, only {', '.join(there)}: is the board's link number right?"
+        return f"there is no {path}: no V1718 on the USB bus (is the crate on and the USB cable in? lsusb shows 0547:1002)"
+    if os.access(path, os.R_OK | os.W_OK):
+        return ""
+    st = os.stat(path)
+    me = _name(pwd.getpwuid, os.getuid())
+    owner, group = _name(pwd.getpwuid, st.st_uid), _name(grp.getgrgid, st.st_gid)
+    what = f"{path} is {owner}:{group} {stat.S_IMODE(st.st_mode):04o}"
+    try:
+        member = me in grp.getgrgid(st.st_gid).gr_mem
+    except KeyError:
+        member = False
+    if st.st_gid != 0 and member and st.st_gid not in os.getgroups() and st.st_gid != os.getegid():
+        return (f"{what}: {me} is in the group {group}, but this program started before that, so it does not have the "
+                "group: restart it (the service: sudo systemctl restart v17webdaq)")
+    if st.st_gid == 0 or group == owner:
+        return f"{what}: only {owner} may open it (a udev rule may give it away: {check})"
+    return (f"{what} and {me} is not in the group {group}: sudo usermod -aG {group} {me}, then restart the service "
+            f"(sudo systemctl restart v17webdaq); {check} says more")

@@ -1005,5 +1005,125 @@ class EngineFixTests(unittest.TestCase):
         self.assertEqual(data, {"boards": [{"temp": None, "rate": None, "n": 3, "dt": [1.5, None], "name": "b0"}]})
 
 
+# ---- the V1718's USB device (dbar, 2026-12-01: a udev rule gave it to one account) ----
+class V1718AccessTests(unittest.TestCase):
+    RULE = ('SUBSYSTEM=="usbmisc", KERNEL=="v1718_[0-9]*", OWNER:="root", GROUP:="caen", MODE:="0660", '
+            'SYMLINK+="usb/%k"')
+    SCRIPT = os.path.join(os.path.dirname(__file__), "..", "v1718_access.sh")
+
+    def test_why_the_v1718_cannot_be_opened(self):
+        """V7: CAEN's libraries call a V1718 this account may not open, one without its /dev/usb link, a missing driver
+        and a missing V1718 all DEVICE_NOT_FOUND (CommError). The DAQ program says which one it is, and what to do."""
+        import grp
+        import pwd
+        from v17webdaq.core import system
+        me = pwd.getpwuid(os.getuid()).pw_name
+        top = folder("fix_v1718_problem")
+        dev, sysfs = os.path.join(top, "dev"), os.path.join(top, "sys")
+        self.assertIn("CAENUSBdrvB is not loaded", system.v1718_problem(0, dev, sysfs))
+        os.makedirs(os.path.join(sysfs, "module", "CAENUSBdrvB"))
+        os.makedirs(os.path.join(sysfs, "class", "usbmisc"))
+        self.assertIn("no V1718 on the USB bus", system.v1718_problem(0, dev, sysfs))
+        os.makedirs(os.path.join(sysfs, "class", "usbmisc", "v1718_0"))
+        self.assertIn("the path CAEN's libraries open (a udev rule makes it)", system.v1718_problem(0, dev, sysfs))
+        self.assertIn("is the board's link number right?", system.v1718_problem(1, dev, sysfs))
+        node = os.path.join(dev, "usb", "v1718_0")
+        os.makedirs(os.path.dirname(node))
+        with open(node, "w"):
+            pass
+        os.chmod(node, 0o600)
+        self.assertEqual(system.v1718_problem(0, dev, sysfs), "")
+        real_stat = os.stat
+        fake = os.stat_result((0o20660, 1, 1, 1, 0, 4242) + tuple(real_stat(node))[6:])    # a device root:4242 0660
+        for members, groups, says in (([me], [], "but this program started before that"),
+                                      ([], [], f"is not in the group caen: sudo usermod -aG caen {me}")):
+            with mock.patch.object(system.os, "access", return_value=False), \
+                    mock.patch.object(system.os, "stat", side_effect=lambda p, *a, **k: fake if p == node
+                                      else real_stat(p, *a, **k)), \
+                    mock.patch.object(system.os, "getgroups", return_value=groups), \
+                    mock.patch.object(system.grp, "getgrgid", return_value=grp.struct_group(("caen", "x", 4242, members))):
+                why = system.v1718_problem(0, dev, sysfs)
+            self.assertIn(f"{node} is root:caen 0660", why)
+            self.assertIn(says, why)
+        # the board's error carries it
+        from v17webdaq.daq import boards, caendgtz
+        with mock.patch.object(caendgtz, "load", return_value=None), \
+                mock.patch.object(caendgtz, "Digitizer", side_effect=caendgtz.CaenError("OpenDigitizer2", -1)), \
+                mock.patch.object(system, "v1718_problem", return_value="the reason") as asked:
+            with self.assertRaisesRegex(boards.BoardError, r"OpenDigitizer2: CommError \(-1\); the reason$"):
+                boards.RealBoard(C.Board("b0", "USB", 3, 0, 0x32100000, model="V1725"))
+        asked.assert_called_once_with(3)
+
+    def access(self, top, *args):
+        env = dict(os.environ, V1718_SYS_CLASS=os.path.join(top, "sys"), V1718_DEV=os.path.join(top, "dev"),
+                   V1718_USB_BUS=os.path.join(top, "usb"), V1718_MODULE=os.path.join(top, "module"),
+                   V1718_UNIT=os.path.join(top, "no.service"))
+        p = subprocess.run(["bash", self.SCRIPT, "--rules-dir", os.path.join(top, "rules"), "--group", "caen",
+                            "--user", self.me, *args], env=env, capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_v1718_access_script(self):
+        """V8: on dbar a udev rule (OWNER:="ezqi", MODE:="0600") gave the V1718 to one account: everybody else got
+        DEVICE_NOT_FOUND. v1718_access.sh gives it to a group with V17webDAQ's own rule, reports every rule that gives it
+        away (without touching it), says what is missing (the /dev/usb link), and changes nothing when run again."""
+        import pwd
+        self.me = pwd.getpwuid(os.getuid()).pw_name
+        top = folder("fix_v1718_access")
+        rules = os.path.join(top, "rules")
+        for d in ("sys/v1718_0", "dev", "usb/1-12", "module", "rules"):
+            os.makedirs(os.path.join(top, d))
+        for path, text in (("sys/v1718_0/uevent", "MAJOR=180\nMINOR=0\nDEVNAME=v1718_0\n"), ("dev/v1718_0", ""),
+                           ("usb/1-12/idVendor", "0547\n"), ("usb/1-12/idProduct", "1002\n"),
+                           ("rules/10-CAEN-USB.rules", 'KERNEL=="v1718_[0-9]", PROGRAM="/usr/bin/v1718_name.sh", '
+                                                        'SYMLINK+="usb/%c", MODE="0666"\n'),
+                           ("rules/11-CAEN-V2594.rules", 'SUBSYSTEM=="usb", DRIVER=="usb", ATTR{idVendor}=="21e1", '
+                                                          'MODE:="0666"\n'),
+                           ("rules/50-early.rules", '# a comment about v1718 OWNER:="nobody"\nSUBSYSTEM=="usbmisc", '
+                                                     'KERNEL=="v1718_0", OWNER:="ezqi", MODE:="0600"\n'),
+                           ("rules/99-caen-v1718-ezqi.rules", 'SUBSYSTEM=="usbmisc", KERNEL=="v1718_0", '
+                            'ATTRS{idVendor}=="0547", ATTRS{idProduct}=="1002", OWNER:="ezqi", MODE:="0600", '
+                            'SYMLINK+="usb/%k"\n'),
+                           ("rules/99-caen-v1718.rules", 'SUBSYSTEM=="usbmisc", KERNEL=="v1718_0", ATTRS{idVendor}=="0547"'
+                            ', ATTRS{idProduct}=="1002", GROUP:="caen", MODE:="0660", SYMLINK+="usb/%k"\n')):
+            with open(os.path.join(top, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        os.chmod(os.path.join(top, "dev/v1718_0"), 0o600)
+        lines = lambda out, key: [ln for ln in out.splitlines() if key in ln]     # noqa: E731
+
+        code, out = self.access(top, "--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FIX   {top}/dev/v1718_0 is {self.me}:", out)                   # not open to the group
+        self.assertIn(f"FIX   {top}/dev/usb/v1718_0 is missing", out)
+        self.assertIn("ok    CAEN on the USB bus: 0547:1002 (at 1-12)", out)
+        self.assertIn("WARN  V17webDAQ's rule", out)
+        for name, level in (("50-early.rules:2", "FIX "), ("99-caen-v1718-ezqi.rules:1", "FIX "),
+                            ("10-CAEN-USB.rules:1", "note"), ("99-caen-v1718.rules:1", "note")):
+            self.assertEqual([ln[2:6] for ln in lines(out, name)], [level], (name, out))
+        self.assertIn('sets OWNER:="ezqi" MODE:="0600", final', lines(out, "99-caen-v1718-ezqi.rules")[0])
+        self.assertIn("same owner, group and mode: no conflict", lines(out, "99-caen-v1718.rules")[0])
+        self.assertEqual(lines(out, "11-CAEN-V2594") + lines(out, '"nobody"'), [])     # other devices; comments
+
+        code, out = self.access(top, "--dry-run")                     # the set-up, without root: says, changes nothing
+        rule = [ln[6:] for ln in out.splitlines() if ln.startswith("    | ")]
+        self.assertEqual(rule[-1], self.RULE, out)
+        self.assertIn("would run: udevadm control --reload", out)
+        self.assertIn(f"would run: udevadm trigger --action=add {top}/sys/v1718_0", out)
+        self.assertFalse(os.path.exists(os.path.join(rules, "70-v17webdaq-v1718.rules")))
+        with open(os.path.join(rules, "70-v17webdaq-v1718.rules"), "w", encoding="utf-8") as f:
+            f.write("\n".join(rule) + "\n")
+        code, out = self.access(top, "--dry-run")                     # once the rule is there: the same rule again
+        self.assertIn("is up to date", out)
+        self.assertNotIn("udevadm control", out)
+        self.assertEqual([ln[2:6] for ln in lines(out, "50-early.rules:2")], ["FIX "])     # before ours and final
+        self.assertEqual([ln[2:6] for ln in lines(out, "99-caen-v1718-ezqi.rules:1")], ["WARN"])   # after ours
+        self.assertIn("V17webDAQ's rule replaces that", lines(out, "10-CAEN-USB.rules")[0])
+        if os.getuid() != 0:
+            code, out = self.access(top)
+            self.assertEqual(code, 2)
+            self.assertIn("the set-up needs root", out)
+        code, out = self.access(top, "--check", "--group", "Bad Name")
+        self.assertEqual(code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

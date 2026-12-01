@@ -72,11 +72,12 @@ sudo ./install.sh                           # with DKMS: built again by itself a
 cd ..
 ```
 
-Without DKMS: `make && sudo make install` in that folder, and again after every kernel update (until then the V1718 is missing). Both ways install CAEN's udev rule `/etc/udev/rules.d/10-CAEN-USB.rules`, which lets every account open the V1718 (`MODE="0666"`), so the service account can too. With the crate on and the USB cable in:
+Without DKMS: `make && sudo make install` in that folder, and again after every kernel update (until then the V1718 is missing). Both ways also install CAEN's udev rule `10-CAEN-USB.rules` (every account may open the V1718), but CAEN's DKMS script deletes it whenever the driver is removed, and with it the link `/dev/usb/v1718_0` that CAEN's libraries open. That happened on the lab's server. So V17webDAQ does not rely on it: step 7 gives the V1718 to the group `caen` with a rule of its own. Make sure the kernel headers come with every new kernel (`linux-headers-amd64` on Debian, `linux-headers-generic` on Ubuntu, from step 1), or DKMS cannot build the driver for it. With the crate on and the USB cable in:
 
 ```bash
 lsmod | grep CAENUSBdrvB                    # the driver is loaded
-ls -l /dev/usb/v1718_0                      # crw-rw-rw- ...: the V1718 on link number 0 (a second one: v1718_1)
+sudo dkms status                            # CAENUSBdrvB/1.6.1, <the running kernel>, x86_64: installed
+ls -lL /dev/usb/v1718_0                     # the V1718 on link number 0 (a second one: v1718_1); after step 7: crw-rw---- root caen
 ```
 
 - **Secure Boot** refuses a driver that is not signed (`Operation not allowed`): switch Secure Boot off in the BIOS, or sign the driver with a key of your own (`mokutil`).
@@ -164,8 +165,8 @@ sudo ./build.sh --service-user ACCOUNT --admin NAME
 - builds `/opt/V17webDAQ`: its own Python environment from `wheels/` (no network), the code, the documents and `BUILD_INFO`;
 - adds the command `v17webdaq` (a link in `/usr/local/bin`);
 - installs and starts the systemd service **v17webdaq**: the server, as ACCOUNT, on 127.0.0.1 port 8780. It starts at boot and again after a crash, and a run goes on when it restarts;
-- warns when ACCOUNT cannot open `/dev/usb/v1718_0` (step 3);
-- makes the first admin account NAME: it asks for its password (at least 8 characters).
+- gives the V1718 to the group `caen` with `v1718_access.sh`. It makes the group, puts ACCOUNT in it, and installs V17webDAQ's udev rule `/etc/udev/rules.d/70-v17webdaq-v1718.rules`: every V1718 becomes `root:caen` with mode 0660 and gets the link `/dev/usb/v1718_N`. The rule is applied to the V1718 plugged in now, and the service gets the group itself (`SupplementaryGroups=caen`). It reports, but never changes, other rules that would give the V1718 to one account, and checks the driver, also for the next kernel. Never a single owner: everyone else who uses the V1718 (WaveDump, the CAEN Toolbox) joins the group with `sudo usermod -aG caen NAME` and logs in again. `--device-group NAME` takes another group, `--no-device` leaves it all alone;
+- makes the first admin account NAME (a page account, not a Linux one): it asks for its password (at least 8 characters).
 
 It ends with how to open the page. Check:
 
@@ -218,6 +219,8 @@ The version is on the page (top left) and in `/opt/V17webDAQ/BUILD_INFO`. After 
 | its log | `sudo journalctl -u v17webdaq -n 100` (`-f` follows it) |
 | accounts | `sudo -u ACCOUNT v17webdaq user list` (also `add NAME --role viewer\|operator\|admin`, `password NAME`, `role NAME ROLE`, `remove NAME`) |
 | the build | `cat /opt/V17webDAQ/BUILD_INFO`, `v17webdaq --version` |
+| why a board cannot be reached | `/opt/V17webDAQ/v1718_access.sh --check` (no sudo; `--user NAME` for another account) |
+| someone else uses the V1718 | `sudo usermod -aG caen NAME`, then NAME logs in again |
 | a run's records | its folder in the save folder, e.g. `~ACCOUNT/V17webDAQ_data/20261112_150302/`: `config.json`, `daq.log`, `run.json` |
 
 ## Remove it
@@ -226,9 +229,10 @@ The version is on the page (top left) and in `/opt/V17webDAQ/BUILD_INFO`. After 
 sudo systemctl disable --now v17webdaq
 sudo rm -rf /opt/V17webDAQ /usr/local/bin/v17webdaq /etc/systemd/system/v17webdaq.service
 sudo systemctl daemon-reload
+sudo rm /etc/udev/rules.d/70-v17webdaq-v1718.rules && sudo udevadm control --reload
 ```
 
-The data, the settings and the accounts stay in the service account's home: `~/V17webDAQ_data/`, `~/.config/v17webdaq/` and `~/.local/state/v17webdaq/`.
+The group `caen` stays, for whoever else uses the V1718. The data, the settings and the accounts stay in the service account's home: `~/V17webDAQ_data/`, `~/.config/v17webdaq/` and `~/.local/state/v17webdaq/`.
 
 ## When something goes wrong
 
@@ -241,7 +245,10 @@ The data, the settings and the accounts stay in the service account's home: `~/V
 | `wheels/ has no packages for Python 3.x` | `setup.sh` ran with another Python than the build: `PYTHON=/usr/bin/python3 ./setup.sh`, then build again |
 | `setup.sh`: download errors or time-outs | the computer cannot reach https://pypi.org: through a proxy (`https_proxy=http://HOST:PORT ./setup.sh`), or with the `wheels/` of another computer (step 6) |
 | `CAEN libraries: libCAENDigitizer.so does not load`, or `CAEN: none found` in `BUILD_INFO` | step 2, then `sudo ldconfig`; libraries in another folder: Settings → CAEN library folder (admin) |
-| `Warning: ACCOUNT cannot open /dev/usb/v1718_0` | CAEN's udev rule is missing: install the driver again (step 3), then unplug the USB cable and plug it in again |
+| `DEVICE_NOT_FOUND` or `CommError` when a board is opened (V17webDAQ, WaveDump, `caen-toolbox`) | CAEN's libraries say that also when the V1718 is there but this account may not open it; V17webDAQ adds the reason to its message. `./v1718_access.sh --check` (no sudo) checks it all and says what to do: the driver for this kernel, the V1718 on the USB bus, `/dev/v1718_0` and its link `/dev/usb/v1718_0`, the account in `caen`, the running service, and the rules. By hand: `lsusb` (0547:1002), `lsmod \| grep CAENUSBdrvB`, `sudo dkms status`, `ls -lL /dev/usb/v1718_0` (`crw-rw---- root caen`), `id -nG` (has `caen`), `sudo fuser -v /dev/v1718_0` (another program has it), and which rule decides: `sudo udevadm test $(udevadm info -q path -n /dev/v1718_0) 2>&1 \| grep -i -E 'owner\|group\|mode'` |
+| in the group `caen`, still refused; `the running v17webdaq service … started without the group` | a program keeps the groups it started with: log in again (or `newgrp caen`); the service: `sudo systemctl restart v17webdaq` (a run that is going goes on) |
+| a udev rule gives the V1718 to one account (`OWNER:="…"`, `MODE:="0600"`) | `v1718_access.sh --check` lists it (FIX when it decides who may open the V1718). It is someone else's file: ask them, `sudo rm` it, then `sudo ./v1718_access.sh` or build again. A plain `sudo udevadm trigger` does not set the permissions again; `sudo udevadm trigger --action=add /sys/class/usbmisc/v1718_0` does (the script does that), or unplug the USB cable and plug it in again |
+| `Warning: the V1718 is not ready` (build.sh) | the FIX lines above it say what to do; afterwards `/opt/V17webDAQ/v1718_access.sh --check` |
 | `build.sh: the service did not start` | `sudo journalctl -u v17webdaq -n 50`; often the port is taken: `sudo ./build.sh --port 8790` |
 | the page does not open | the `ssh -L` is closed, another port, or the service stopped: `systemctl status v17webdaq` |
 | `open the page as http://localhost:PORT (through ssh -L)` | use `localhost`, not the computer's name or address |
@@ -260,6 +267,7 @@ vMAJOR.MINOR.PATCH (on the page, top left; in `v17webdaq --version`, `BUILD_INFO
 | Path | Content | Details |
 |---|---|---|
 | `setup.sh`, `build.sh`, `run_web.sh`, `run_tests.sh` | setup, build and service, start (or the account commands), tests | each script's `--help` |
+| `v1718_access.sh` | the V1718's device: why a board cannot be reached (`--check`), and its group and udev rule (build.sh runs it) | its `--help` |
 | `version.sh`, `CHANGELOG.md` | the version number and what changed in each version | above |
 | `src/v17webdaq/core/` | no web: the data format, the configuration and every board's calls, WaveDump's files, ROOT conversion, event building | [core/README.md](src/v17webdaq/core/README.md) |
 | `src/v17webdaq/daq/` | the DAQ program: one run of all boards, a board through CAENDigitizer, the simulated boards | [daq/README.md](src/v17webdaq/daq/README.md) |

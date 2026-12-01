@@ -15,11 +15,16 @@
 #   --bin-dir DIR    where the command goes, as a link to FOLDER/run_web.sh; default /usr/local/bin
 #   --no-link        leave the command alone (e.g. to try a build in another FOLDER)
 #   --unit-dir DIR   write the service file into DIR and do not touch systemd (to check it)
+#   --device-group NAME  the group that may open the V1718: default caen (or the installed one). The build gives
+#                    the V1718 to it (v1718_access.sh: the group, the service account in it, V17webDAQ's udev
+#                    rule; the driver only checked), and the service gets the group itself (SupplementaryGroups)
+#   --no-device      leave the V1718's group and udev rules alone
 #
 # The service restarts the server when it crashes and at boot. A run goes on when the server restarts
 # (KillMode=process: the DAQ program is not stopped with the server), so building again during a run is safe.
 # The CAEN libraries (CAENVMELib, CAENComm, CAENDigitizer, and the V1718's USB driver CAENUSBdrvB) are the
 # computer's own, installed from CAEN's site: BUILD_INFO records the CAENDigitizer the build finds.
+# Why a board cannot be reached (no sudo):  FOLDER/v1718_access.sh --check
 # BUILD_INFO in FOLDER records the version and the git commit of this folder (read only: git writes
 # nothing here). The build uses only the packages in wheels/ (setup.sh downloads them from pypi.org),
 # so it needs no network, and it never writes into this folder. Building again replaces the earlier build;
@@ -35,7 +40,7 @@ name=V17webDAQ
 bin_dir=/usr/local/bin
 make_link=1
 command=v17webdaq
-service=1 service_user="" port="" admin="" unit_dir=/etc/systemd/system
+service=1 service_user="" port="" admin="" unit_dir=/etc/systemd/system device=1 device_group=""
 unit_name=v17webdaq.service
 python="${PYTHON:-/usr/bin/python3}"
 marker="V17webDAQ build"                  # first line of BUILD_INFO: only such folders are replaced
@@ -52,6 +57,8 @@ while [ $# -gt 0 ]; do
         --bin-dir) bin_dir="${2:?--bin-dir needs a folder}"; shift 2 ;;
         --no-link) make_link=0; shift ;;
         --unit-dir) unit_dir="${2:?--unit-dir needs a folder}"; shift 2 ;;
+        --device-group) device_group="${2:?--device-group needs a group name}"; shift 2 ;;
+        --no-device) device=0; shift ;;
         -h|--help) awk 'NR > 1 && /^#/ {sub(/^# ?/, ""); print; next} NR > 1 {exit}' "$0"; exit 0 ;;
         -*) fail "unknown option $1 (see ./build.sh --help)" ;;
         *) name="$1"; shift ;;
@@ -84,6 +91,7 @@ if [ "$service" = 1 ]; then
     if [ -f "$installed" ]; then                # the service keeps its account and port unless given anew
         service_user="${service_user:-$(sed -n 's/^User=//p' "$installed")}"
         port="${port:-$(sed -n 's/.* --port \([0-9]*\).*/\1/p' "$installed")}"
+        device_group="${device_group:-$(sed -n 's/^SupplementaryGroups=//p' "$installed")}"
     fi
     [ -n "$service_user" ] || fail "the first build needs --service-user NAME: the account that runs the server and the DAQ program (it must write the data folder); or --no-service"
     id -u "$service_user" >/dev/null 2>&1 || fail "there is no account $service_user"
@@ -95,6 +103,8 @@ if [ "$service" = 1 ]; then
 fi
 port="${port:-8780}"
 case "$port" in ''|*[!0-9]*) fail "--port needs a number, not '$port'" ;; esac
+device_group="${device_group:-caen}"
+case "$device_group" in *[!a-z0-9_-]*) fail "--device-group: a group name (a-z, 0-9, _ and -), not '$device_group'" ;; esac
 if [ -n "$admin" ] && [ "$systemd" != 1 ]; then fail "--admin goes with the service (it makes the account in the service account's files)"; fi
 [ -f "$src/requirements.lock" ] || fail "requirements.lock is missing in $src"
 ls "$src"/wheels/*.whl >/dev/null 2>&1 || fail "no packages in $src/wheels (a new clone has none): run ./setup.sh first, as your normal user without sudo, then this again"
@@ -154,7 +164,7 @@ mkdir "$dest/src"
 cp -R "$src/src/v17webdaq" "$dest/src/"
 find "$dest/src" -name __pycache__ -prune -exec rm -rf {} +
 "$py" -m compileall -q "$dest/src" >/dev/null
-cp "$src/run_web.sh" "$src/README.md" "$src/INSTALL.md" "$src/CHANGELOG.md" "$src/requirements.lock" "$dest/"
+cp "$src/run_web.sh" "$src/v1718_access.sh" "$src/README.md" "$src/INSTALL.md" "$src/CHANGELOG.md" "$src/requirements.lock" "$dest/"
 if [ -d "$src/docs" ]; then cp -R "$src/docs" "$dest/"; fi     # the README links to docs/ (the guide for kids)
 # the computer's CAENDigitizer (with CAENComm and CAENVMELib): only recorded, the build carries no copy
 caen_libs="$("$py" -B -c '
@@ -208,6 +218,18 @@ fi
 
 # 5. the service: written, then (as root, in the real place) enabled and restarted with the new build
 if [ "$service" = 1 ]; then
+    groups_line=""
+    if [ "$device" = 1 ]; then
+        # the V1718: the group, the service account in it, V17webDAQ's udev rule (before the service starts again,
+        # so that it starts with the group); the driver is only checked
+        if [ "$systemd" = 1 ]; then
+            echo
+            "$dest/v1718_access.sh" --group "$device_group" --user "$service_user" ||
+                echo "Warning: the V1718 is not ready (the FIX lines above); check again with  $dest/v1718_access.sh --check" >&2
+            echo
+        fi
+        if getent group "$device_group" >/dev/null; then groups_line="SupplementaryGroups=$device_group"; fi
+    fi
     tmp_unit="$(mktemp "$unit_dir/.$unit_name.XXXXXX")"
     cat > "$tmp_unit" <<UNIT
 # Made by $src/build.sh on $(date '+%Y-%m-%d %H:%M:%S'); build.sh writes it again on every build.
@@ -220,6 +242,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=$service_user
+$groups_line
 ExecStart=$dest/run_web.sh serve --host 127.0.0.1 --port $port
 Restart=on-failure
 RestartSec=5
@@ -233,12 +256,9 @@ UNIT
     chmod 644 "$tmp_unit"
     mv "$tmp_unit" "$unit"
     if [ "$systemd" = 1 ]; then
-        for dev in /dev/usb/v1718_*; do         # the V1718 (CAENUSBdrvB): the service account must open it
-            [ -e "$dev" ] || continue
-            if ! runuser -u "$service_user" -- test -r "$dev" -a -w "$dev"; then
-                echo "Warning: $service_user cannot open $dev (the V1718): give it access (a udev rule MODE=\"0666\", or a group)" >&2
-            fi
-        done
+        if [ "$device" = 0 ] && ! "$dest/v1718_access.sh" --check --user "$service_user" >/dev/null 2>&1; then
+            echo "Warning: the V1718 is not ready for $service_user (--no-device): $dest/v1718_access.sh --check says why" >&2
+        fi
         systemctl daemon-reload
         systemctl enable "$unit_name" >/dev/null 2>&1
         systemctl restart "$unit_name"
@@ -266,3 +286,4 @@ echo "Open the page:  on your computer  ssh -L $port:localhost:$port $(hostname)
 [ "$service" = 1 ] || echo "Start it:       $dest/run_web.sh serve --port $port    (as the account that runs the DAQ)"
 echo "Accounts:       sudo -u ${service_user:-ACCOUNT} $command user add NAME --role viewer|operator|admin"
 echo "Check it:       $src/run_tests.sh --build $dest    (as your normal user)"
+echo "The V1718:      $dest/v1718_access.sh --check    (why a board cannot be reached; no sudo)"

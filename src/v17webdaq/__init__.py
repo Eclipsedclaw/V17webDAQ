@@ -3,4 +3,4 @@
 VME bridge (or another CAEN link) and the CAENDigitizer library."""
 
 # vMAJOR.MINOR.PATCH: PATCH + 1 for every change, MINOR and MAJOR by hand (version.sh, CHANGELOG.md)
-__version__ = "0.0.1"
+__version__ = "0.0.2"

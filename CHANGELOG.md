@@ -4,6 +4,13 @@ What changed in each version of V17webDAQ. Write the notes of the next version u
 
 ## Unreleased
 
+## v0.0.2 (2026-12-01)
+
+- The V1718's device: a group, never one account. On the lab's server a udev rule gave `/dev/v1718_0` to one account (`OWNER:=`, `MODE:="0600"`), and everybody else got CAEN's `DEVICE_NOT_FOUND`; CAEN's own rule had gone with a `dkms remove`. The new `v1718_access.sh` (`build.sh` runs it on every build) makes the group `caen`, puts the service account in it and installs V17webDAQ's own rule `70-v17webdaq-v1718.rules` (every V1718 `root:caen 0660`, final, with the link `/dev/usb/v1718_N`), applied with `udevadm trigger --action=add` (a plain trigger does not set permissions again); the service gets the group itself (`SupplementaryGroups=`), so it never runs on with the groups it started with. Other rules that give the V1718 away are reported, never changed; the driver is checked (loaded, in DKMS for the running kernel, headers for the next one) and the fix printed. `build.sh --device-group NAME`, `--no-device`.
+- `v1718_access.sh --check` (no sudo): why a board cannot be reached, with what to do for each problem.
+- A board that does not open on a USB link: the DAQ program's message says why after CAEN's error (no driver, no V1718, no `/dev/usb` link, the device's owner, group and mode, an account outside the group, a program that started before its account joined the group).
+- INSTALL.md and README: the V1718's group, and what to do about `DEVICE_NOT_FOUND`.
+
 ## v0.0.1 (2026-11-12)
 
 - Installation guide: INSTALL.md takes a new DAQ computer step by step through the computer's packages, the CAEN libraries, the V1718's USB driver (DKMS, its udev rule, Secure Boot), the boards (firmware, PLL file, SW2), the code, `setup.sh` before `build.sh`, the service account, the page through ssh, the first run with the boards, updates, removal, and what each error message means.

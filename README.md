@@ -71,6 +71,8 @@ The file formats: [src/v17webdaq/core/README.md](src/v17webdaq/core/README.md).
 |---|---|
 | The page does not open | Is the `ssh -L` still open? Does the server run: `sudo systemctl status v17webdaq`? |
 | A board stays red after **Check boards** | Tools → Boards shows why. Check the address (the board's rotary switches + `0000`), the V1718 link number, the crate's power and the USB cable (`lsusb`; the driver: `lsmod \| grep CAENUSBdrvB`) |
+| `DEVICE_NOT_FOUND` or *CommError* when a board is opened | CAEN's libraries say that also when the V1718 is there but this account may not open it; the message after it says which. `/opt/V17webDAQ/v1718_access.sh --check` (no sudo) checks the driver (also for the next kernel), the V1718 on the USB bus, `/dev/usb/v1718_0`, the account in the group `caen`, the running service, and udev rules that give the V1718 to one account; each FIX line says what to do. `build.sh` gives the V1718 to the group `caen` on every build; others who use it join with `sudo usermod -aG caen NAME`. More: [INSTALL.md](INSTALL.md#when-something-goes-wrong) |
+| *started before …, so it does not have the group* | A program keeps the groups it started with: `sudo systemctl restart v17webdaq` (a run that is going goes on); for yourself, log in again |
 | *it runs a DPP firmware* | The board needs the waveform recording firmware (the lab's runbook, step 3) |
 | *its PLL is not locked* | SW2, the CLK-IN cable and the PLL file (the runbook, steps 0, 4, 5) |
 | "the board at … said it has 8 channels, not 16" | **Use what the boards said** on the Configuration page |
