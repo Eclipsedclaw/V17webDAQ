@@ -4,6 +4,10 @@ What changed in each version of V17webDAQ. Write the notes of the next version u
 
 ## Unreleased
 
+## v0.0.3 (2026-12-01)
+
+- PLL lock: no false *PLL not locked* after the clock sync. The clock sync re-aligns the PLLs and can lose the lock for a moment (UM5118, 0x813C), and 0x8104 bit 7 is latched (0 after an unlock until a read; 0xEF04 restores it): the DAQ read 0x8104 twice at once right after the sync and stopped the run on the master of a working chain. Every PLL check (before the run, after the Reset on independent clocks, after the clock sync, Check boards) now goes through one helper: read 0x8104 and 0xEF04, wait 50 ms, read 0x8104 (WaveDump 3.10's read, wait, read), again until the run's new *PLL lock wait* (`run.pll_timeout_s`, 1 s; Configuration page). It fails only then, with the values read and what to check for the board's place (its own clock: SW2 = INT, a ref50 PLL file, CLK IN off; fed by the chain: the cable from the board before it, SW2 = EXT, ref62_5_pll_out62_5, CLK IN on). Bit 8 (board ready) is no longer taken for an unlocked PLL. The simulator latches the flag, unlocks the chain for `--relock-ms` after a sync, and knows `--fail pll:NAME:sync`.
+
 ## v0.0.2 (2026-12-01)
 
 - The V1718's device: a group, never one account. On the lab's server a udev rule gave `/dev/v1718_0` to one account (`OWNER:=`, `MODE:="0600"`), and everybody else got CAEN's `DEVICE_NOT_FOUND`; CAEN's own rule had gone with a `dkms remove`. The new `v1718_access.sh` (`build.sh` runs it on every build) makes the group `caen`, puts the service account in it and installs V17webDAQ's own rule `70-v17webdaq-v1718.rules` (every V1718 `root:caen 0660`, final, with the link `/dev/usb/v1718_N`), applied with `udevadm trigger --action=add` (a plain trigger does not set permissions again); the service gets the group itself (`SupplementaryGroups=`), so it never runs on with the groups it started with. Other rules that give the V1718 away are reported, never changed; the driver is checked (loaded, in DKMS for the running kernel, headers for the next one) and the fix printed. `build.sh --device-group NAME`, `--no-device`.

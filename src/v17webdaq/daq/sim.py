@@ -15,13 +15,17 @@ with probability --share, on every board, in the direction of the board's trigge
 fires on every hit. A channel's self-trigger fires when its pulse crosses its threshold register; a couple of
 channels makes a trigger request by its logic; the board triggers on the OR of the requests whose mode takes them
 (ACQ), and sends the ones with EXTOUT on TRG-OUT. A software trigger records the baseline and noise only.
+The PLL flag of 0x8104 (bit 7) is latched as UM5118 says: 0 after an unlock until a read (of 0x8104 or 0xEF04)
+finds the PLL locked again.
 The DC offset moves the baseline (a higher DAC value puts it lower; the DAC range is 5 % wider than the ADC's,
 and every channel is off by up to 1 %), so BASELINE_LEVEL has to find it.
 
 Options (a string, as on the Settings page): --rate HZ (20), --share P (0.6), --amplitude COUNTS (1500), --noise SIGMA
 (2), --seed N, --ppm PPM (20: how far the oscillators of independent boards run apart, at most), --hop-ns NS,
---sin A[:B] (the S-IN gate of sin_fanout: high from A s after the first board is armed, low from B s), and failures
-for the tests: --fail open:NAME, read:NAME:N (the N-th ReadData fails), pll:NAME (the PLL lost its lock),
+--sin A[:B] (the S-IN gate of sin_fanout: high from A s after the first board is armed, low from B s), --relock-ms MS
+(50: how long a clock sync unlocks the PLL of the board and of the boards after it in the chain), and failures
+for the tests: --fail open:NAME, read:NAME:N (the N-th ReadData fails), pll:NAME (the PLL never locks), pll:NAME:sync
+(it loses its lock at the clock sync and does not get it back: a CLK-IN cable pulled),
 clock:NAME:int|ext (the clock source the board reports), call:NAME:FUNCTION (the board refuses that call),
 full:NAME (its memory holds 2 events, so it loses triggers), dead:NAME:CH (a channel reads 0), hot:NAME (70 °C).
 """
@@ -58,6 +62,7 @@ def parse_options(text: str) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--ppm", type=float, default=20.0)
     ap.add_argument("--hop-ns", type=float, default=None)
+    ap.add_argument("--relock-ms", type=float, default=50.0)
     ap.add_argument("--sin", default="")
     ap.add_argument("--fail", action="append", default=[])
     try:
@@ -66,6 +71,8 @@ def parse_options(text: str) -> argparse.Namespace:
         raise ValueError(f"simulator options: {err}") from None
     if rest:
         raise ValueError(f"simulator options: not known: {' '.join(rest)}")
+    if not 0 <= args.relock_ms <= 10000:
+        raise ValueError("simulator options: --relock-ms 0-10000")
     if not 0 <= args.rate <= 1e5 or not 0 <= args.share <= 1 or args.noise < 0 or args.amplitude < 0:
         raise ValueError("simulator options: --rate 0-100000, --share 0-1, --noise and --amplitude 0 or more")
     for f in args.fail:
@@ -105,6 +112,7 @@ class SimBoard:
             if len(parts) >= 2 and parts[1] == b.name:
                 self.fails.setdefault(parts[0], []).append(parts[2:] if len(parts) > 2 else [])
         self.reads = 0
+        self.unlock_until, self.unlock_latched, self.syncs = 0.0, False, 0     # the PLL (not changed by a Reset)
         self.reset()
 
     # ---- the board's state ----
@@ -170,7 +178,16 @@ class SimBoard:
         return self.crate.layout["clock"] == "chain" and self.k > 0
 
     def pll_ok(self) -> bool:
-        return "pll" not in self.fails
+        """Locked now: never with pll:NAME, not from the clock sync on with pll:NAME:sync, and not for --relock-ms
+        after a clock sync."""
+        for p in self.fails.get("pll", []):
+            if not p or (p[0] == "sync" and self.syncs):
+                return False
+        return time.monotonic() >= self.unlock_until
+
+    def pll_flag_read(self) -> None:
+        """A read of 0x8104 or 0xEF04: the latched unlock flag clears once the PLL is locked again."""
+        self.unlock_latched = not self.pll_ok()
 
     # ---- the calls ----
     def _fail_call(self, name: str) -> None:
@@ -281,8 +298,9 @@ class SimBoard:
     def acq_status(self) -> int:
         v = (int(self.running) << 2) | (int(bool(self.events)) << 3) | (int(len(self.events) >= self.capacity()) << 4)
         v |= int(self.clock_external()) << 5
-        v |= int(self.pll_ok()) << 7
-        v |= int(self.pll_ok()) << 8
+        locked = self.pll_ok()
+        v |= int(locked and not self.unlock_latched) << 7         # latched: an unlock since the last read shows
+        v |= int(locked) << 8
         v |= int(self.crate.sin_level(self)) << 15
         if self.temp >= 70:
             v |= (1 << 19) | (1 << 20)
@@ -294,7 +312,9 @@ class SimBoard:
             self.crate.advance()
             n = self.n_ch
             if addr == 0x8104:
-                return self.acq_status()
+                v = self.acq_status()
+                self.pll_flag_read()
+                return v
             if addr == 0x8178:
                 return (0 if self.pll_ok() else 1 << 4) | ((1 << 5) if self.temp >= 70 else 0)
             if addr == 0x812C:
@@ -331,6 +351,7 @@ class SimBoard:
             if addr == 0xEF08:
                 return 3 + 2 * self.k
             if addr == 0xEF04:
+                self.pll_flag_read()
                 return int(bool(self.events))
             if 0x1000 <= addr < 0x1000 + 0x100 * n:
                 c, r = (addr - 0x1000) >> 8, addr & 0xFF
@@ -564,6 +585,12 @@ class Crate:
         """0x813C: the board's clocks line up with CLK-IN; in a chain only once the board before has done it."""
         if sb.k == 0 or self.boards[sb.k - 1].synced:
             sb.synced = True
+        # the sync re-aligns the PLL's outputs: this board and the ones it feeds lose their lock for a moment (UM5118)
+        sb.syncs += 1
+        until = time.monotonic() + self.args.relock_ms / 1000.0
+        for other in self.boards[sb.k:] if self.layout["clock"] == "chain" else [sb]:
+            other.unlock_until = max(other.unlock_until, until)
+            other.unlock_latched = True
 
     def software_trigger(self, sb: SimBoard) -> None:
         now = self.now()

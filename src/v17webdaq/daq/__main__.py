@@ -37,7 +37,8 @@ def _crate(args, cfg, boards):
 
 def check(args) -> int:
     from v17webdaq.core import config as C
-    from v17webdaq.daq.boards import CHANNEL_REGISTERS, REGISTERS, BoardError, housekeeping, open_board
+    from v17webdaq.daq.boards import (CHANNEL_REGISTERS, REGISTERS, BoardError, acq_status, housekeeping, open_board,
+                                      pll_problem, wait_pll)
     try:
         cfg, _ = C.load_config(args.config)
     except (OSError, C.ConfigError) as err:
@@ -50,6 +51,7 @@ def check(args) -> int:
         print(json.dumps({"error": f"simulator: {err}"}), flush=True)
         return 1
     code = 0
+    chain = [x.name for _, x in cfg.active()] if cfg.run.clock == "chain" and len(cfg.active()) > 1 else []
     for b in boards:
         t0 = time.monotonic()
         out = {"name": b.name, "uri": C.address_text(b), "address": C.address_text(b), "ok": False, "time": time.time()}
@@ -64,8 +66,13 @@ def check(args) -> int:
             problems = []
             if facts.get("firmware") == "DPP":
                 problems.append("it runs a DPP firmware: V17webDAQ (as WaveDump) needs the waveform recording firmware")
-            if facts.get("pll_ok") is False:
-                problems.append("its PLL is not locked: check SW2, CLK-IN and the PLL file (the runbook, steps 0, 4, 5)")
+            if facts.get("pll_ok") is False:        # a latched unlock may be over: wait as a run does (wait_pll)
+                locked, values = wait_pll(board, cfg.run.pll_timeout_s)
+                if locked:
+                    facts.update(acq_status(values[-1]), acq_status=values[-1])
+                else:
+                    k = chain.index(b.name) if b.name in chain else -1
+                    problems.append(pll_problem(values, cfg.run.pll_timeout_s, chain[k - 1] if k > 0 else "", k == 0))
             if problems:
                 out["warnings"] = problems
             if args.registers:

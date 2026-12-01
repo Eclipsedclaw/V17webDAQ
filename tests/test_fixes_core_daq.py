@@ -1005,6 +1005,86 @@ class EngineFixTests(unittest.TestCase):
         self.assertEqual(data, {"boards": [{"temp": None, "rate": None, "n": 3, "dt": [1.5, None], "name": "b0"}]})
 
 
+# ---- the PLL lock after the clock sync (dbar, 2026-12-01: a false "PLL not locked" on the master) ----
+class PllLockTests(unittest.TestCase):
+    @staticmethod
+    def chain(seconds: float = 2):
+        """b426 (master, its own clock) -> b488 (CLK-IN), the report's chain."""
+        cfg = lab_cfg("master", clock="chain", start="first_trigger", seconds=seconds)
+        cfg.boards[2].enabled = False
+        return cfg
+
+    def test_wait_pll_reads_until_the_latched_flag_clears(self):
+        """V9: 0x8104 bit 7 is latched (UM5118: 0 after an unlock until a read; 0xEF04 restores it). wait_pll reads,
+        waits, reads (WaveDump's sequence) until bit 7 holds or the time is up, and gives the last values."""
+        from v17webdaq.daq import boards
+
+        class Board:
+            def __init__(self, unlocked_reads):
+                self.left, self.reads = unlocked_reads, []
+
+            def read_register(self, addr):
+                self.reads.append(addr)
+                if addr != 0x8104:
+                    return 0
+                self.left -= 1
+                return 0x120 if self.left >= 0 else 0x1A0          # CLK-IN, ready; bit 7 once relocked
+
+        b = Board(3)
+        self.assertEqual(boards.wait_pll(b, 1.0, 0.001), (True, [0x120, 0x1A0]))
+        self.assertEqual(b.reads[:3], [0x8104, 0xEF04, 0x8104])
+        t0 = time.monotonic()
+        locked, values = boards.wait_pll(Board(10 ** 6), 0.2, 0.01)
+        self.assertEqual((locked, values), (False, [0x120, 0x120]))
+        self.assertTrue(0.2 <= time.monotonic() - t0 < 1.0)
+        text = boards.pll_problem(values, 0.2, "b426")
+        self.assertIn("0x8104 bit 7 still 0 after 0.2 s (the last reads of 0x8104: 0x00000120, 0x00000120; clock "
+                      "source CLK-IN). It takes its clock from b426: check the cable from b426's CLK-OUT to its CLK-IN", text)
+        self.assertIn("its CLK IN LED must be on", text)
+        self.assertIn("ref50_pll_out62_5, as it feeds the clock chain", boards.pll_problem([0x100], 1, "", True))
+        self.assertIn("CLK IN off", boards.pll_problem([0x100], 1))
+        cfg = self.chain()
+        cfg.run.pll_timeout_s = 0
+        self.assertIn("run.pll_timeout_s", errors(cfg))
+
+    def test_a_pll_that_relocks_after_the_clock_sync(self):
+        """V9: the clock sync re-aligns the PLLs, and a lock lost for a moment then is normal (UM5118, 0x813C). The DAQ
+        program read 0x8104 twice at once right after it and stopped the run: "b426: after the clock sync its PLL is
+        not locked", on the master, with advice about a cable before it. It now waits for the lock (run.pll_timeout_s),
+        fails only when it does not come, and says what to check for the board's place in the chain."""
+        code, log, status, d = run_daq("fix_pll_relock", self.chain(), "--rate 40 --seed 5 --relock-ms 150")
+        self.assertEqual((code, status["phase"]), (0, "finished"), log[-2000:])
+        events = [b["events"] for b in status["boards"]]
+        self.assertTrue(events[0] > 0 and events[0] == events[1], events)
+        self.assertNotIn("ERROR", log)
+
+        cfg = self.chain()
+        cfg.run.pll_timeout_s = 0.5
+        t0 = time.monotonic()
+        code, log, status, d = run_daq("fix_pll_cable", cfg, "--rate 40 --seed 5 --fail pll:b488:sync")  # cable pulled
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: b488: after the clock sync its PLL is not locked: 0x8104 bit 7 still 0 after 0.5 s", log)
+        self.assertIn("It takes its clock from b426: check the cable from b426's CLK-OUT to its CLK-IN, SW2 = EXT", log)
+        self.assertNotIn("ERROR: b426", log)
+        self.assertLess(time.monotonic() - t0, 30)
+        self.assertEqual(os.listdir(os.path.join(d, "raw")), [])
+
+        code, log, status, d = run_daq("fix_pll_never", self.chain(), "--rate 40 --seed 5 --fail pll:b488")
+        self.assertEqual(code, 1)                                       # before the run: the same advice
+        self.assertIn("ERROR: b488: its PLL is not locked: 0x8104 bit 7 still 0 after 1 s", log)
+        self.assertIn("It takes its clock from b426", log)
+        code, log, status, d = run_daq("fix_pll_master", self.chain(), "--rate 40 --seed 5 --fail pll:b426")
+        self.assertIn("ERROR: b426: its PLL is not locked", log)
+        self.assertIn("It runs on its own clock: check SW2 = INT and a ref50 PLL file (ref50_pll_out62_5, as it feeds "
+                      "the clock chain); its PLL LOCK LED must be on and CLK IN off", log)
+
+        one = lab_cfg("software", seconds=1)                            # one board, its own clock, no chain
+        for b in one.boards[1:]:
+            b.enabled = False
+        code, log, status, d = run_daq("fix_pll_single", one, "--rate 40 --seed 5")
+        self.assertEqual((code, status["phase"]), (0, "finished"), log[-2000:])
+
+
 # ---- the V1718's USB device (dbar, 2026-12-01: a udev rule gave it to one account) ----
 class V1718AccessTests(unittest.TestCase):
     RULE = ('SUBSYSTEM=="usbmisc", KERNEL=="v1718_[0-9]*", OWNER:="root", GROUP:="caen", MODE:="0660", '

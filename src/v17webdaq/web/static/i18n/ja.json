@@ -1003,5 +1003,7 @@
  "µs · sample of {b}": "µs · {b} のサンプル",
  "Δt to first": "最初のボードとの Δt",
  "Δt {d} ns": "Δt {d} ns",
- "… and {n} more": "… ほか {n} 件"
+ "… and {n} more": "… ほか {n} 件",
+ "PLL lock wait": "PLL ロック待ち",
+ "how long each board's PLL may take to show its lock (0x8104 bit 7) before the run, after the Reset and after the clock sync; the run stops only if it is still not locked then": "実行前、リセット後、クロック同期後に、各ボードの PLL がロック（0x8104 ビット 7）を示すまで待つ時間。それでもロックしないときだけ実行を止めます"
 }

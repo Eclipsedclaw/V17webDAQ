@@ -1003,5 +1003,7 @@
  "µs · sample of {b}": "µs · {b} 的采样",
  "Δt to first": "与第一块的 Δt",
  "Δt {d} ns": "Δt {d} ns",
- "… and {n} more": "… 还有 {n} 次"
+ "… and {n} more": "… 还有 {n} 次",
+ "PLL lock wait": "PLL 锁定等待",
+ "how long each board's PLL may take to show its lock (0x8104 bit 7) before the run, after the Reset and after the clock sync; the run stops only if it is still not locked then": "运行前、复位后和时钟同步后，每块板的 PLL 显示锁定（0x8104 第 7 位）最多可等待的时间；到时仍未锁定，运行才会停止"
 }

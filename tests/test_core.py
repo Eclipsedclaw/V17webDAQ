@@ -1424,7 +1424,8 @@ class DaqRunTests(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(d, "raw")), [])
         code, log, status, d = run_daq("fail_pll", cfg.copy(), "--fail pll:b421")
         self.assertEqual(code, 1)
-        self.assertIn("ERROR: b421: its PLL is not locked (register 0x8104)", log)
+        self.assertIn("ERROR: b421: its PLL is not locked: 0x8104 bit 7 still 0 after 1 s", log)
+        self.assertIn("It runs on its own clock: check SW2 = INT and a ref50 PLL file", log)
         self.assertIn("the runbook, steps 0, 4 and 5", status["boards"][2]["message"])
         code, log, status, d = run_daq("fail_call", cfg.copy(), "--fail call:b488:SetChannelSelfTrigger")
         self.assertEqual(code, 1)
@@ -1583,7 +1584,7 @@ class DaqRunTests(unittest.TestCase):
                             ({"model": "V1751", "family_code": 5}, "V17webDAQ drives 725 and 730 boards only"),
                             ({"model": "V1730", "family_code": 11}, "the configuration says V1725"),
                             ({"channels": 8}, "it has 8 channels; the configuration has 16"),
-                            ({"pll_ok": False}, "its PLL is not locked (register 0x8104)")):
+                            ({"pll_ok": False}, "its PLL is not locked: 0x8104 bit 7 still 0")):
             br.facts = dict(good, **change)
             self.assertIn(why, run.check_board(br), change)
         br.facts = dict(good, adc_bits=14, model="V1725B")

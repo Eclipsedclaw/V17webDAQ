@@ -57,6 +57,50 @@ class BoardError(RuntimeError):
     """A board that cannot be reached, or refuses a call."""
 
 
+# 0x8104, Acquisition Status (UM5118 rev. 4): bit 5 the clock source (1 = CLK-IN), bit 7 the PLL lock, bit 8 the board
+# is ready (PLL and ADCs lined up). Bit 7 is latched: 0 = "PLL has had an unlock condition since the last register read
+# access", and a read of 0xEF04 sets it to 1 again. A clock sync (0x813C) can lose the lock for a moment in a daisy
+# chain (UM5118). WaveDump 3.10 (CheckBoardFailureStatus, as its binary on dbar does it) reads 0x8104, waits 200 ms,
+# reads it again and tests bit 7 only. Taken from UM5118 and that binary; not yet seen on the boards themselves: how
+# long a relock takes, and whether the 0x8104 read alone clears the latch.
+CLOCK_EXTERNAL, PLL_LOCKED, BOARD_READY = 1 << 5, 1 << 7, 1 << 8
+PLL_TIMEOUT_S, PLL_PERIOD_S = 1.0, 0.05
+
+
+def wait_pll(board, timeout_s: float = PLL_TIMEOUT_S, period_s: float = PLL_PERIOD_S) -> tuple[bool, list[int]]:
+    """Wait until the board's PLL shows its lock over a whole period: each try reads 0x8104 and 0xEF04 (clearing an
+    unlock flag that is over), waits period_s and reads 0x8104 again for bit 7: WaveDump's read, wait, read, tried
+    again every period_s until timeout_s. Returns (locked, the 0x8104 values of the last try). Every PLL check of a run
+    uses it: before the run, after the boards' Reset and after the clock sync."""
+    end = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        first = board.read_register(REG_ACQ_STATUS)
+        board.read_register(REG_READOUT_STATUS)
+        time.sleep(period_s)
+        last = board.read_register(REG_ACQ_STATUS)
+        if last & PLL_LOCKED:
+            return True, [first, last]
+        if time.monotonic() >= end:
+            return False, [first, last]
+
+
+def pll_problem(values: list[int], timeout_s: float, fed_by: str = "", feeds_chain: bool = False, when: str = "") -> str:
+    """Why a board's PLL shows no lock, for its place: fed_by names the board whose CLK-OUT feeds its CLK-IN (a board
+    further down a clock chain); else it runs on its own oscillator (feeds_chain: the master of a chain)."""
+    reads = ", ".join(f"0x{v:08X}" for v in values) or "none"
+    source = "CLK-IN" if values and values[-1] & CLOCK_EXTERNAL else "internal"
+    head = (f"{when}its PLL is not locked: 0x8104 bit 7 still 0 after {timeout_s:g} s (the last reads of 0x8104: "
+            f"{reads}; clock source {source})")
+    if fed_by:
+        return (head + f". It takes its clock from {fed_by}: check the cable from {fed_by}'s CLK-OUT to its CLK-IN, SW2 = EXT "
+                "on this board and its PLL file ref62_5_pll_out62_5 (V1730: ref62.5_pll_out62.5), and that the PLL file "
+                f"of {fed_by} sends a clock on CLK-OUT (pll_out62_5); its CLK IN LED must be on (the runbook, steps 0, 4 and 5)")
+    return (head + ". It runs on its own clock: check SW2 = INT and a ref50 PLL file ("
+            + ("ref50_pll_out62_5, as it feeds the clock chain" if feeds_chain else "ref50_pll_out0, or ref50_pll_out62_5 "
+               "for the master of a clock chain")
+            + "); its PLL LOCK LED must be on and CLK IN off (the runbook, steps 0, 4 and 5)")
+
+
 def acq_status(v: int) -> dict:
     """The Acquisition Status register 0x8104."""
     return {"running": bool(v >> 2 & 1), "event_ready": bool(v >> 3 & 1), "full": bool(v >> 4 & 1),

@@ -153,6 +153,7 @@ class RunSettings:
     file_mb: int = 2048                 # a new .raw file when one reaches this size
     hk_s: float = 5.0                   # board housekeeping (ADC temperatures, status) every this many seconds
     sync_window_ns: int = 1000          # events of two boards within this time are the same trigger
+    pll_timeout_s: float = 1.0          # how long a board's PLL may take to show its lock (0x8104 bit 7) at the start
     temp_warn_c: float = 65.0           # a warning when an ADC reaches this (°C; the boards switch off at 70); 0 none
     extended_ttt: bool = True           # the 48-bit trigger time tag (else 31 bits: 17 s, then it starts again)
 
@@ -777,6 +778,8 @@ def check_config(cfg: DaqConfig, check_paths: bool = True, facts: dict | None = 
         err("run.hk_s", "must be from 1 to 3600 s")
     if not 8 <= r.sync_window_ns <= 10 ** 9:
         err("run.sync_window_ns", "must be from 8 ns to 1 s")
+    if not 0.1 <= r.pll_timeout_s <= 30:
+        err("run.pll_timeout_s", "must be from 0.1 s to 30 s")
     if not 0 <= r.temp_warn_c <= 127:
         err("run.temp_warn_c", "must be from 0 (no warning) to 127 °C")
     if r.write_raw and check_paths:

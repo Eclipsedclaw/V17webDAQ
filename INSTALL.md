@@ -253,7 +253,7 @@ The group `caen` stays, for whoever else uses the V1718. The data, the settings 
 | the page does not open | the `ssh -L` is closed, another port, or the service stopped: `systemctl status v17webdaq` |
 | `open the page as http://localhost:PORT (through ssh -L)` | use `localhost`, not the computer's name or address |
 | Check boards: a board does not answer | the crate, the USB cable, `/dev/usb/v1718_0`, the link number and the VME base address (its rotary switches); WaveDump still running |
-| `PLL not locked` | SW2 and the PLL file (step 4), then a power cycle |
+| `its PLL is not locked: 0x8104 bit 7 still 0 after 1 s` | the message says what to check for the board's place, with the values read: a board on its own clock (the master, or independent clocks) SW2 = INT, a `ref50` PLL file, CLK IN off; a board fed by the clock chain the cable from the board before it, SW2 = EXT, `ref62_5_pll_out62_5`, CLK IN on. Then a power cycle (step 4). A PLL that needs longer: *PLL lock wait* on the Configuration page (`run.pll_timeout_s`) |
 | a run says it is *simulated* | the simulator is on: Settings → simulator off → Save settings |
 
 ## Versions and git

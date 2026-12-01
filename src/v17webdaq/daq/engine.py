@@ -46,7 +46,8 @@ import numpy as np
 from v17webdaq import __version__
 from v17webdaq.core import config as C
 from v17webdaq.core import models, rawdata
-from v17webdaq.daq.boards import BoardError, housekeeping, open_board, send_step, status, wait_dac
+from v17webdaq.daq.boards import (BOARD_READY, BoardError, acq_status, housekeeping, open_board, pll_problem, send_step,
+                                  wait_dac, wait_pll)
 from v17webdaq.daq.sync import SyncCheck
 
 STATUS_S = 0.5
@@ -398,12 +399,12 @@ class Run:
             except BoardError as err:
                 self.board_error(br, str(err))
                 return False
+            problem = self.check_board(br)          # first: a PLL that is still locking gets its time there
             f = br.facts
             self.log(f"{br.name} ({br.address}, {br.role}): {f.get('model', '?')} serial {f.get('serial', '?')}, "
                      f"{f.get('channels', '?')} channels, {f.get('adc_bits', '?')} bit, ROC {f.get('roc_fw', '?')}, "
                      f"AMC {f.get('amc_fw', '?')} ({f.get('firmware', '?')}), clock "
                      f"{'CLK-IN' if f.get('clock_external') else 'internal'}, PLL {'locked' if f.get('pll_ok') else 'NOT locked'}")
-            problem = self.check_board(br)
             if problem:
                 self.board_error(br, problem)
                 return False
@@ -425,10 +426,20 @@ class Run:
         if f.get("channels") and f["channels"] != len(br.cfg.channels):
             return (f"it has {f['channels']} channels; the configuration has {len(br.cfg.channels)}: set its channels to "
                     f"{f['channels']} on the Configuration page (or Use what the boards said)")
-        if f.get("pll_ok") is False or f.get("board_ready") is False:
-            return ("its PLL is not locked (register 0x8104): check SW2 (INT for its own clock; EXT only with a clock on "
-                    "CLK-IN), the cable on CLK-IN and the PLL file (the runbook, steps 0, 4 and 5); the PLL LOCK LED must "
-                    "be on and CLK IN off on a board with its own clock")
+        if f.get("pll_ok") is False:            # identify() reads 0x8104 twice at once: give a latched unlock its time
+            values = [f["acq_status"]] if "acq_status" in f else []
+            locked = False
+            if br.board is not None:
+                try:
+                    locked, values = wait_pll(br.board, self.cfg.run.pll_timeout_s)
+                except BoardError as err:
+                    return str(err)
+            if not locked:
+                return self.pll_text(br, values)
+            f.update(acq_status(values[-1]), acq_status=values[-1])
+        if f.get("board_ready") is False:
+            self.log(f"{br.name}: not ready yet (0x8104 bit 8 = 0: its PLL and ADCs are not lined up yet, "
+                     f"0x{f.get('acq_status', 0):08X}); the calibration and the start follow", "warning")
         ext = f.get("clock_external")
         if self.same_clock:
             if br.k == 0 and ext:
@@ -440,6 +451,28 @@ class Run:
         elif ext:
             self.log(f"{br.name}: it takes its clock from CLK-IN (SW2 = EXT) while the run's clocks are independent", "warning")
         return ""
+
+    def pll_text(self, br: BoardRun, values: list[int], when: str = "") -> str:
+        """Why the board's PLL shows no lock, for its place: a board further down a clock chain takes its clock from
+        the board before it; the master and every board on independent clocks run on their own."""
+        fed_by = self.boards[br.k - 1].name if self.same_clock and br.k > 0 else ""
+        return pll_problem(values, self.cfg.run.pll_timeout_s, fed_by, self.same_clock and br.k == 0, when)
+
+    def check_plls(self, when: str) -> bool:
+        """Every board's PLL locked, each given up to run.pll_timeout_s (wait_pll); else the board's error."""
+        for br in self.boards:
+            try:
+                locked, values = wait_pll(br.board, self.cfg.run.pll_timeout_s)
+            except BoardError as err:
+                self.board_error(br, str(err))
+                return False
+            if not locked:
+                self.board_error(br, self.pll_text(br, values, when))
+                return False
+            if not values[-1] & BOARD_READY:
+                self.log(f"{br.name}: {when}its PLL is locked, but it is not ready yet (0x8104 bit 8 = 0, 0x{values[-1]:08X}); "
+                         "the calibration follows")
+        return True
 
     def configure(self) -> bool:
         self.set_phase("configuring")
@@ -476,7 +509,8 @@ class Run:
                 self.log(f"{br.name}: the board made the record {br.record_length} samples (asked: {br.cfg.record_length})",
                          "warning")
             br.state = "configured"
-        return True
+        # after the Reset: with the clock chain the check follows the clock sync (prepare), else here
+        return self.same_clock or self.check_plls("after its Reset ")
 
     def prepare(self, files: bool = True) -> bool:
         """The clock sync of a chain, the ADC calibration, the baselines; then (files) the data files and readout
@@ -493,16 +527,9 @@ class Run:
                     return False
                 time.sleep(0.02 if self.simulate is None else 0)
             self.log("clock chain: Software Clock Sync sent from the first board to the last")
-            for br in self.boards:
-                try:
-                    st = status(br.board)
-                except BoardError as err:
-                    self.board_error(br, str(err))
-                    return False
-                if not st.get("pll_ok", True) or not st.get("board_ready", True):
-                    self.board_error(br, "after the clock sync its PLL is not locked (0x8104): check the CLK-OUT -> CLK-IN "
-                                         "cable from the board before it, SW2 and the PLL file")
-                    return False
+            # the sync re-aligns the PLLs' outputs: a lock lost for a moment is normal (UM5118, 0x813C), so wait for it
+            if not self.check_plls("after the clock sync "):
+                return False
         for br in self.boards:
             if self.stop_before_start():
                 return False

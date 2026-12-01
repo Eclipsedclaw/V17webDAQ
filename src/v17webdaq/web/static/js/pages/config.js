@@ -406,7 +406,9 @@ export function configPage(root, app) {
       ...field(t("temperature warning"), [number(() => r.temp_warn_c, (v) => { r.temp_warn_c = v; }, "run.temp_warn_c", { lo: 0, hi: 127, step: 1, float: true, width: "90px" }), h("span.text2", "°C")],
                t("a warning when an ADC reaches this; 0: none. At 70 °C a 725/730 switches its channels off and stops (its temperature protection)")),
       ...field(t("sync window"), [number(() => r.sync_window_ns, (v) => { r.sync_window_ns = v; }, "run.sync_window_ns", { lo: 8, hi: 1e9, step: 8, width: "110px" }), h("span.text2", "ns")],
-               t("two boards' events of one trigger agree within this time (the sync check and the event building)")));
+               t("two boards' events of one trigger agree within this time (the sync check and the event building)")),
+      ...field(t("PLL lock wait"), [number(() => r.pll_timeout_s, (v) => { r.pll_timeout_s = v; }, "run.pll_timeout_s", { lo: 0.1, hi: 30, step: 0.1, float: true, width: "90px" }), h("span.text2", t("s"))],
+               t("how long each board's PLL may take to show its lock (0x8104 bit 7) before the run, after the Reset and after the clock sync; the run stops only if it is still not locked then")));
     const runCard = h("div.card", h("div.card-head", h("h2.card-title", t("Run"))), h("div.card-body", runGrid));
 
     // the trigger
